@@ -412,7 +412,13 @@ static void EncodeCapturedAudio(void)
 		if (FramesToEncode != 0)
 		{
 			Assert(Data.Time >= gEncoder.StartTime);
-			Encoder_NewSamples(&gEncoder, Data.Samples, FramesToEncode, Data.Time, gTickFreq.QuadPart);
+			if (!Encoder_NewSamples(&gEncoder, Data.Samples, FramesToEncode, Data.Time, gTickFreq.QuadPart))
+			{
+				// The resampler is temporarily full. Keep this chunk and everything after
+				// it in the capture ringbuffer so transient encoder congestion does not
+				// become audible gaps; the next audio timer will retry the same chunk.
+				return;
+			}
 		}
 		AudioCapture_ReleaseData(&gAudio, &Data);
 	}

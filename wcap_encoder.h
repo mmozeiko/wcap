@@ -114,7 +114,8 @@ static BOOL Encoder_Start(Encoder* Encoder, ID3D11Device* Device, LPWSTR FileNam
 static void Encoder_Stop(Encoder* Encoder);
 
 static BOOL Encoder_NewFrame(Encoder* Encoder, ID3D11Texture2D* Texture, RECT Rect, UINT64 Time, UINT64 TimePeriod);
-static void Encoder_NewSamples(Encoder* Encoder, LPCVOID Samples, DWORD FrameCount, UINT64 Time, UINT64 TimePeriod);
+// returns FALSE on transient resampler backpressure; caller must retain Samples for retry
+static BOOL Encoder_NewSamples(Encoder* Encoder, LPCVOID Samples, DWORD FrameCount, UINT64 Time, UINT64 TimePeriod);
 static BOOL Encoder_Update(Encoder* Encoder, UINT64 Time, UINT64 TimePeriod);
 static void Encoder_GetStats(Encoder* Encoder, DWORD* Bitrate, DWORD* LengthMsec, UINT64* FileSize);
 
@@ -1451,7 +1452,7 @@ static IMFMediaBufferVtbl EncoderAudioBufferVtbl =
 	.GetMaxLength     = &EncoderAudioBuffer__GetMaxLength,
 };
 
-void Encoder_NewSamples(Encoder* Encoder, LPCVOID Samples, DWORD FrameCount, UINT64 Time, UINT64 TimePeriod)
+BOOL Encoder_NewSamples(Encoder* Encoder, LPCVOID Samples, DWORD FrameCount, UINT64 Time, UINT64 TimePeriod)
 {
 	static uint32_t LogCount;
 	LogCount++;
@@ -1479,14 +1480,17 @@ void Encoder_NewSamples(Encoder* Encoder, LPCVOID Samples, DWORD FrameCount, UIN
 	Encoder__OutputAudioSamples(Encoder, FALSE);
 
 	HRESULT hr = IMFTransform_ProcessInput(Encoder->Resampler, 0, AudioSample, 0);
+	BOOL Consumed = TRUE;
 	if (hr == MF_E_NOTACCEPTING)
 	{
-		// resampler is full because encoder thread is congested, drop this audio chunk
-		// instead of blocking the caller, capture ringbuffer keeps getting drained
-		static uint32_t DropLogCount;
-		if (++DropLogCount <= 3 || (DropLogCount % 100) == 0)
+		// The caller owns Samples and keeps them in the capture ringbuffer when FALSE
+		// is returned. Retry this exact chunk on the next audio pump instead of creating
+		// a permanent gap whenever the sink writer applies transient backpressure.
+		Consumed = FALSE;
+		static uint32_t RetryLogCount;
+		if (++RetryLogCount <= 3 || (RetryLogCount % 100) == 0)
 		{
-			LOG_WARN("Encoder_NewSamples: resampler not accepting input (encoder congested), dropping audio chunk (total %u)", DropLogCount);
+			LOG_WARN("Encoder_NewSamples: resampler not accepting input, keeping audio chunk queued for retry (total %u)", RetryLogCount);
 		}
 	}
 	else if (SUCCEEDED(hr))
@@ -1500,6 +1504,7 @@ void Encoder_NewSamples(Encoder* Encoder, LPCVOID Samples, DWORD FrameCount, UIN
 
 	HR(IMFSample_RemoveAllBuffers(AudioSample));
 	Assert(Input.References == 0);
+	return Consumed;
 }
 
 // Returns TRUE if encoder is healthy, FALSE if video encoder is stalled (informational only)

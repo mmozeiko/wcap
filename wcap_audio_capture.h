@@ -690,15 +690,18 @@ bool AudioCapture_Start(AudioCapture* Capture, HWND ApplicationWindow, bool Capt
 
 	if (Result)
 	{
-		// it seems process local loopback device does not use any buffering, even when we asked for 1 second of buffer
-		// so we must implement our own ringbuffer to be able to dequeue incoming data as fast as possible
-		
+		// Process-local loopback has little or no WASAPI buffering, so drain it quickly
+		// into our own ringbuffer. Keep up to 8 seconds (capped at 64MB) to ride out
+		// transient sink-writer backpressure without dropping captured audio packets.
+		uint64_t TargetBufferSize = (uint64_t)Capture->Format->nAvgBytesPerSec * 8;
+		TargetBufferSize = max(65536ULL, min(TargetBufferSize, 64ULL * 1024 * 1024));
+
 		DWORD BufferSizeIndex;
-		_BitScanReverse(&BufferSizeIndex, max(65535, Capture->Format->nAvgBytesPerSec - 1));
-		uint32_t BufferSize = 1 << (BufferSizeIndex + 1);
+		_BitScanReverse64(&BufferSizeIndex, TargetBufferSize - 1);
+		uint32_t BufferSize = (uint32_t)(1ULL << (BufferSizeIndex + 1));
 		Assert(BufferSize % 65536 == 0);
 
-		// allocate ringbuffer for 1 second of data, rounded up to next pow2, at least 64KB
+		// allocate a power-of-two ringbuffer with a mirrored view for wraparound
 		uint8_t* Placeholder1 = (uint8_t*)VirtualAlloc2(NULL, NULL, 2 * BufferSize, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, NULL, 0);
 		uint8_t* Placeholder2 = (uint8_t*)Placeholder1 + BufferSize;
 		Assert(Placeholder1);
