@@ -699,17 +699,27 @@ BOOL EnableHotKeys(void)
 	BOOL Success = TRUE;
 	if (gConfig.ShortcutMonitor)
 	{
-		Success = Success && RegisterHotKey(gWindow, HOT_RECORD_MONITOR, HOT_GET_MOD(gConfig.ShortcutMonitor), HOT_GET_KEY(gConfig.ShortcutMonitor));
+		if (!RegisterHotKey(gWindow, HOT_RECORD_MONITOR, HOT_GET_MOD(gConfig.ShortcutMonitor), HOT_GET_KEY(gConfig.ShortcutMonitor))) Success = FALSE;
 	}
 	if (gConfig.ShortcutWindow)
 	{
-		Success = Success && RegisterHotKey(gWindow, HOT_RECORD_WINDOW, HOT_GET_MOD(gConfig.ShortcutWindow), HOT_GET_KEY(gConfig.ShortcutWindow));
+		if (!RegisterHotKey(gWindow, HOT_RECORD_WINDOW, HOT_GET_MOD(gConfig.ShortcutWindow), HOT_GET_KEY(gConfig.ShortcutWindow))) Success = FALSE;
 	}
 	if (gConfig.ShortcutRegion)
 	{
-		Success = Success && RegisterHotKey(gWindow, HOT_RECORD_REGION, HOT_GET_MOD(gConfig.ShortcutRegion), HOT_GET_KEY(gConfig.ShortcutRegion));
+		if (!RegisterHotKey(gWindow, HOT_RECORD_REGION, HOT_GET_MOD(gConfig.ShortcutRegion), HOT_GET_KEY(gConfig.ShortcutRegion))) Success = FALSE;
 	}
 	return Success;
+}
+
+static void EnableHotKeysOrWarn(void)
+{
+	if (!EnableHotKeys())
+	{
+		MessageBoxW(NULL,
+			L"Cannot register wcap keyboard shortcuts.\nSome other application might already use shortcuts.\nPlease check & adjust the settings!",
+			WCAP_TITLE, MB_ICONEXCLAMATION);
+	}
 }
 
 static void AdjustRectSizeMultipleOf2(int Adjust, int Ref)
@@ -1013,7 +1023,7 @@ static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM WParam, LPA
 				{
 					Config_Save(&gConfig, gConfigPath);
 					DisableHotKeys();
-					EnableHotKeys();
+					EnableHotKeysOrWarn();
 				}
 			}
 
@@ -1027,7 +1037,7 @@ static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM WParam, LPA
 				{
 					Config_Save(&gConfig, gConfigPath);
 					DisableHotKeys();
-					EnableHotKeys();
+					EnableHotKeysOrWarn();
 				}
 			}
 		}
@@ -1448,12 +1458,7 @@ void WinMainCRTStartup()
 	{
 		ExitProcess(0);
 	}
-	if (!EnableHotKeys())
-	{
-		MessageBoxW(NULL,
-			L"Cannot register wcap keyboard shortcuts.\nSome other application might already use shorcuts.\nPlease check & adjust the settings!",
-			WCAP_TITLE, MB_ICONEXCLAMATION);
-	}
+	EnableHotKeysOrWarn();
 
 	for (;;)
 	{
