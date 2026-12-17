@@ -712,6 +712,16 @@ BOOL EnableHotKeys(void)
 	return Success;
 }
 
+static void EnableHotKeysOrWarn(void)
+{
+	if (!EnableHotKeys())
+	{
+		MessageBoxW(NULL,
+			L"Cannot register wcap keyboard shortcuts.\nSome other application might already use shortcuts.\nPlease check & adjust the settings!",
+			WCAP_TITLE, MB_ICONEXCLAMATION);
+	}
+}
+
 static void AdjustRectSizeMultipleOf2(int Adjust, int Ref)
 {
 	int W = gRectSelection[Ref].x - gRectSelection[Adjust].x;
@@ -1013,7 +1023,7 @@ static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM WParam, LPA
 				{
 					Config_Save(&gConfig, gConfigPath);
 					DisableHotKeys();
-					EnableHotKeys();
+					EnableHotKeysOrWarn();
 				}
 			}
 
@@ -1027,7 +1037,7 @@ static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM WParam, LPA
 				{
 					Config_Save(&gConfig, gConfigPath);
 					DisableHotKeys();
-					EnableHotKeys();
+					EnableHotKeysOrWarn();
 				}
 			}
 		}
@@ -1448,12 +1458,7 @@ void WinMainCRTStartup()
 	{
 		ExitProcess(0);
 	}
-	if (!EnableHotKeys())
-	{
-		MessageBoxW(NULL,
-			L"Cannot register wcap keyboard shortcuts.\nSome other application might already use shorcuts.\nPlease check & adjust the settings!",
-			WCAP_TITLE, MB_ICONEXCLAMATION);
-	}
+	EnableHotKeysOrWarn();
 
 	for (;;)
 	{
