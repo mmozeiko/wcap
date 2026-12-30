@@ -42,6 +42,10 @@ if "%ARGS:debug=%" neq "%ARGS%" (
 if "%TARGET_ARCH%" equ "arm64" set CL=%CL% /arch:armv8.1
 if "%TARGET_ARCH%" equ "x64" set LINK=%LINK% /FIXED /merge:_RDATA=.rdata
 
+rem everything the build makes goes into the build folder
+if not exist build\shaders mkdir build\shaders
+set CL=%CL% /Ibuild
+
 call :fxc ResizePassH            || exit /b 1
 call :fxc ResizePassV            || exit /b 1
 call :fxc ResizeLinearPassH      || exit /b 1
@@ -52,14 +56,15 @@ call :fxc ConvertPass2           || exit /b 1
 
 for /f %%i in ('call git describe --always --dirty') do set CL=%CL% -DWCAP_GIT_INFO=\"%%i\"
 
-rc.exe /nologo wcap.rc || exit /b 1
-cl.exe /nologo /std:c11 /experimental:c11atomics /W3 /WX wcap.c wcap.res /Fewcap-%TARGET_ARCH%.exe /link /INCREMENTAL:NO /MANIFEST:EMBED /MANIFESTINPUT:wcap.manifest /SUBSYSTEM:WINDOWS || exit /b 1
-del *.obj *.res >nul
+rc.exe /nologo /fo build\wcap.res wcap.rc || exit /b 1
+cl.exe /nologo /utf-8 /std:c11 /experimental:c11atomics /W3 /WX wcap.c build\wcap.res /Fobuild\ /Febuild\wcap-%TARGET_ARCH%.exe /link /INCREMENTAL:NO /MANIFEST:EMBED /MANIFESTINPUT:wcap.manifest /SUBSYSTEM:WINDOWS || exit /b 1
+rem second exe for install_uia.cmd: the same code with uiAccess in the manifest (runs only signed and from Program Files)
+if "%TARGET_ARCH%"=="x64" cl.exe /nologo /utf-8 /std:c11 /experimental:c11atomics /W3 /WX wcap.c build\wcap.res /Fobuild\ /Febuild\wcap-x64-uia.exe /link /INCREMENTAL:NO /MANIFEST:EMBED /MANIFESTINPUT:wcap.manifest /MANIFESTUAC:"level='asInvoker' uiAccess='true'" /SUBSYSTEM:WINDOWS || exit /b 1
+del build\*.obj build\*.res >nul
 
 goto :eof
 
 :fxc
-if not exist shaders mkdir shaders
-fxc.exe /nologo %FXC% /WX /Ges /T cs_5_0 /E %1 /Fo shaders\%1.dxbc /Fc shaders\%1.asm wcap_shaders.hlsl || exit /b 1
-fxc.exe /nologo /compress /Vn %1ShaderBytes /Fo shaders\%1.dcs /Fh shaders\%1.h shaders\%1.dxbc || exit /b 1
+fxc.exe /nologo %FXC% /WX /Ges /T cs_5_0 /E %1 /Fo build\shaders\%1.dxbc /Fc build\shaders\%1.asm wcap_shaders.hlsl || exit /b 1
+fxc.exe /nologo /compress /Vn %1ShaderBytes /Fo build\shaders\%1.dcs /Fh build\shaders\%1.h build\shaders\%1.dxbc || exit /b 1
 goto :eof

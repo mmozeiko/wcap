@@ -1,8 +1,24 @@
-.vs
-*.ini
+# build output
 *.exe
-*.pdb
+*.dll
+*.obj
+*.res
 *.lib
 *.exp
-shaders
+*.pdb
+*.ilk
+build.log
+/shaders/
+/dist/
 
+# personal settings, logs and state
+*.ini
+*.log
+/Logs/
+/PresentMon/
+/wcap_dx11_*.txt
+source_dir.txt
+
+# UIAccess prototype
+/WcapUiaTest/
+/build/

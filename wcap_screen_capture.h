@@ -53,6 +53,10 @@ typedef struct ScreenCapture
 	RECT Rect;
 	HWND Window;
 	bool OnlyClientArea;
+	RECT WindowRegion;        // part of the window to record, relative to top left corner of the window, as selected (for window size WindowRegionRefWidth x WindowRegionRefHeight)
+	bool HasWindowRegion;
+	uint32_t WindowRegionRefWidth;   // size of the window texture at the moment of selection
+	uint32_t WindowRegionRefHeight;
 
 	bool RestoreWindowCornerPreference;
 	DWM_WINDOW_CORNER_PREFERENCE WindowCornerPreference;
@@ -71,9 +75,16 @@ static bool ScreenCapture_CanIncludeSecondaryWindows(void);
 static void ScreenCapture_Create(ScreenCapture* Capture, ScreenCapture_OnFrameCallback* OnFrame, bool CallbackOnThread);
 static void ScreenCapture_Release(ScreenCapture* Capture);
 
-static bool ScreenCapture_CreateForWindow(ScreenCapture* Capture, ID3D11Device* Device, HWND Window, bool OnlyClientArea, bool DisableRoundedCorners);
+// Region is NULL for the whole window (or its client area), otherwise only this part of the window is captured (OnlyClientArea is ignored then)
+static bool ScreenCapture_CreateForWindow(ScreenCapture* Capture, ID3D11Device* Device, HWND Window, bool OnlyClientArea, bool DisableRoundedCorners, const RECT* Region);
+
+// Where the selected window area is when window is Width x Height now. Size of the area in pixels stays the same, its center keeps
+// the same proportional place in the window (window made bigger or maximized: area moves along, smaller: area moves back).
+// Result is cut to the window, empty rect (all zeroes) when nothing is left.
+static RECT ScreenCapture_WindowRegion(const ScreenCapture* Capture, uint32_t Width, uint32_t Height);
 static bool ScreenCapture_CreateForMonitor(ScreenCapture* Capture, ID3D11Device* Device, HMONITOR Monitor, const RECT* Rect);
-static void ScreenCapture_Start(ScreenCapture* Capture, bool WithMouseCursor, bool WithRecordingBorder, bool IncludeSecondaryWindows);
+// MaxFramerate: system delivers no more frames than that (0 = every composed frame, up to monitor refresh rate)
+static void ScreenCapture_Start(ScreenCapture* Capture, bool WithMouseCursor, bool WithRecordingBorder, bool IncludeSecondaryWindows, uint32_t MaxFramerate);
 static void ScreenCapture_Stop(ScreenCapture* Capture);
 
 static bool ScreenCapture_GetFrame(ScreenCapture* Capture, ScreenCaptureFrame* Frame);
@@ -261,6 +272,43 @@ static __FITypedEventHandler_2_Windows__CGraphics__CCapture__CGraphicsCaptureIte
 	.Invoke         = ScreenCapture__CloseInvoke,
 };
 
+RECT ScreenCapture_WindowRegion(const ScreenCapture* Capture, uint32_t Width, uint32_t Height)
+{
+	RECT Region = Capture->WindowRegion;
+	const LONG RegionW = Region.right - Region.left;
+	const LONG RegionH = Region.bottom - Region.top;
+
+	const uint32_t RefW = Capture->WindowRegionRefWidth;
+	const uint32_t RefH = Capture->WindowRegionRefHeight;
+	if (RefW != 0 && RefH != 0 && (Width != RefW || Height != RefH) && RegionW > 0 && RegionH > 0)
+	{
+		// center of the area as share of window size, the same share in the new size
+		double CenterX = ((double)Region.left + (double)Region.right) * 0.5 / (double)RefW * (double)Width;
+		double CenterY = ((double)Region.top + (double)Region.bottom) * 0.5 / (double)RefH * (double)Height;
+		LONG Left = (LONG)floor(CenterX - (double)RegionW * 0.5 + 0.5);
+		LONG Top = (LONG)floor(CenterY - (double)RegionH * 0.5 + 0.5);
+
+		// keep the area inside the window, when window is smaller than the area the cut below handles it
+		if (Left + RegionW > (LONG)Width) Left = (LONG)Width - RegionW;
+		if (Top + RegionH > (LONG)Height) Top = (LONG)Height - RegionH;
+		if (Left < 0) Left = 0;
+		if (Top < 0) Top = 0;
+
+		Region = (RECT){ Left, Top, Left + RegionW, Top + RegionH };
+	}
+
+	// always cut to what the window texture really has
+	if (Region.left < 0) Region.left = 0;
+	if (Region.top < 0) Region.top = 0;
+	if (Region.right > (LONG)Width) Region.right = (LONG)Width;
+	if (Region.bottom > (LONG)Height) Region.bottom = (LONG)Height;
+	if (Region.right <= Region.left || Region.bottom <= Region.top)
+	{
+		return (RECT) { 0 };
+	}
+	return Region;
+}
+
 static RECT ScreenCapture__GetRect(ScreenCapture* Capture, uint32_t Width, uint32_t Height)
 {
 	if (Capture->Window) // capturing window
@@ -269,6 +317,12 @@ static RECT ScreenCapture__GetRect(ScreenCapture* Capture, uint32_t Width, uint3
 		if (FAILED(DwmGetWindowAttribute(Capture->Window, DWMWA_EXTENDED_FRAME_BOUNDS, &WindowRect, sizeof(WindowRect))))
 		{
 			return (RECT) { 0 };
+		}
+
+		if (Capture->HasWindowRegion)
+		{
+			// part of the window, follows window size (window can be resized while recording)
+			return ScreenCapture_WindowRegion(Capture, Width, Height);
 		}
 
 		if (Capture->OnlyClientArea)
@@ -428,7 +482,7 @@ void ScreenCapture_Release(ScreenCapture* Capture)
 	RoUninitialize();
 }
 
-bool ScreenCapture_CreateForWindow(ScreenCapture* Capture, ID3D11Device* Device, HWND Window, bool OnlyClientArea, bool DisableRoundedCorners)
+bool ScreenCapture_CreateForWindow(ScreenCapture* Capture, ID3D11Device* Device, HWND Window, bool OnlyClientArea, bool DisableRoundedCorners, const RECT* Region)
 {
 	IDXGIDevice* DxgiDevice;
 	HR(ID3D11Device_QueryInterface(Device, &IID_IDXGIDevice, (LPVOID*)&DxgiDevice));
@@ -448,6 +502,10 @@ bool ScreenCapture_CreateForWindow(ScreenCapture* Capture, ID3D11Device* Device,
 			Capture->FramePool = FramePool;
 			Capture->OnlyClientArea = OnlyClientArea;
 			Capture->Window = Window;
+			Capture->HasWindowRegion = Region != NULL;
+			Capture->WindowRegion = Region ? *Region : (RECT) { 0 };
+			Capture->WindowRegionRefWidth = Region ? (uint32_t)Size.Width : 0;
+			Capture->WindowRegionRefHeight = Region ? (uint32_t)Size.Height : 0;
 
 			RECT Rect = ScreenCapture__GetRect(Capture, Size.Width, Size.Height);
 			Capture->CurrentSize.Width = Rect.right - Rect.left;
@@ -495,6 +553,9 @@ bool ScreenCapture_CreateForMonitor(ScreenCapture* Capture, ID3D11Device* Device
 			Capture->Item = Item;
 			Capture->FramePool = FramePool;
 			Capture->Window = NULL;
+			Capture->HasWindowRegion = false;
+			Capture->WindowRegionRefWidth = 0;
+			Capture->WindowRegionRefHeight = 0;
 			Capture->CurrentSize = Size;
 			Capture->Rect = Rect ? *Rect : (RECT) { 0, 0, Size.Width, Size.Height };
 
@@ -508,7 +569,7 @@ bool ScreenCapture_CreateForMonitor(ScreenCapture* Capture, ID3D11Device* Device
 	return false;
 }
 
-void ScreenCapture_Start(ScreenCapture* Capture, bool WithMouseCursor, bool WithRecordingBorder, bool IncludeSecondaryWindows)
+void ScreenCapture_Start(ScreenCapture* Capture, bool WithMouseCursor, bool WithRecordingBorder, bool IncludeSecondaryWindows, uint32_t MaxFramerate)
 {
 	__x_ABI_CWindows_CGraphics_CCapture_CIGraphicsCaptureSession* Session;
 	HR(__x_ABI_CWindows_CGraphics_CCapture_CIDirect3D11CaptureFramePool_CreateCaptureSession(Capture->FramePool, Capture->Item, &Session));
@@ -532,7 +593,16 @@ void ScreenCapture_Start(ScreenCapture* Capture, bool WithMouseCursor, bool With
 	{
 		// TimeSpan value is in 100ns units
 		// min duration supported by API is 1msec, this means max supported framerate possible is 1000 fps
-		__x_ABI_CWindows_CFoundation_CTimeSpan Duration = { MF_UNITS_PER_SECOND / 1000 };
+		// when video framerate is limited, ask the system for fewer frames too: every delivered frame is a copy on the GPU, which the game
+		// pays for (at 144 Hz monitor and 60 fps video 2 of 3 copies were thrown away). Interval is 10% shorter than frame time,
+		// so the limiter in the frame handler still has a frame to pick every slot and timing does not alias to half rate
+		INT64 Interval = MF_UNITS_PER_SECOND / 1000;
+		if (MaxFramerate != 0)
+		{
+			Interval = (INT64)(MF_UNITS_PER_SECOND / MaxFramerate) * 9 / 10;
+			if (Interval < (INT64)(MF_UNITS_PER_SECOND / 1000)) Interval = MF_UNITS_PER_SECOND / 1000;
+		}
+		__x_ABI_CWindows_CFoundation_CTimeSpan Duration = { Interval };
 		__x_ABI_CWindows_CGraphics_CCapture_CIGraphicsCaptureSession5_put_MinUpdateInterval(Session5, Duration);
 		__x_ABI_CWindows_CGraphics_CCapture_CIGraphicsCaptureSession5_Release(Session5);
 	}
