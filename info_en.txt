@@ -1,0 +1,24 @@
+﻿PLEASE READ BEFORE INSTALLING
+
+WHAT SETUP DOES
+- Installs Wcap Enhanced to C:\Program Files\wcap.
+- Creates a certificate on this PC, adds it to the trusted root certificates, signs the program and deletes the private key. This lets the recording border and timer show over fullscreen games (UIAccess).
+- A console window appears for a short time. This is normal.
+
+CERTIFICATE: 10 YEARS
+It is free and valid for 10 years. After that, or if Windows refuses to start the program ("A referral was returned from the server"), run this Setup again. Settings are kept.
+
+WARNINGS
+- Do not install or update while recording: the running program is closed.
+- The in-game timer injects a DLL into the game. Do NOT use it in online games with anti-cheat: you may be banned. Antivirus software may warn about it.
+- Some games that take the whole screen still hide the border and timer. A Windows update may also change this.
+
+BEST PRACTICES
+- Set your shortcuts in the settings window before the first recording, and make a short test recording.
+- Use the normal timer first. If a game gets microstutters, or the timer is not visible, turn on the in-game timer under "Overlay..." (it is off at first).
+- Use headphones for the microphone test.
+- Logs are in Documents\wcap. The log of each recording is off by default: before reporting a problem, tick "Video Log Record", repeat the recording and attach the log.
+- PresentMon is optional: it is installed if you tick it in the setup, or later from the program settings (needs internet and an administrator confirmation).
+
+UNINSTALL
+Windows Settings > Apps. The program and the certificate are removed, settings and logs stay.

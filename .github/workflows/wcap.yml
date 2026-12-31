@@ -2,13 +2,14 @@ name: wcap
 
 on:
   push:
-    branches: main
+    branches: [main]
     paths-ignore:
-      - '**/README.md'
+      - '**/*.md'
   pull_request:
-    branches: main
+    branches: [main]
     paths-ignore:
-      - '**/README.md'
+      - '**/*.md'
+  workflow_dispatch:
 
 jobs:
   build:
@@ -17,33 +18,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          path: repo
 
-      - name: Build (x64)
-        shell: cmd
-        run: cd repo && build.cmd x64
-
-      - name: Build (arm64)
-        shell: cmd
-        run: cd repo && build.cmd arm64
-
-      - name: Checkout wiki
+      # headers only, the Vulkan layer does not link against the SDK
+      - name: Checkout Vulkan headers
         uses: actions/checkout@v4
-        if: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
         with:
-          repository: ${{github.repository}}.wiki
-          path: wiki
+          repository: KhronosGroup/Vulkan-Headers
+          ref: v1.4.328
+          path: vulkan-headers
 
-      - name: Upload binaries
-        if: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
+      - name: Build recorder
+        shell: cmd
+        run: build.cmd x64
+
+      - name: Build in-game timer and package
         shell: cmd
         run: |
-          copy repo\wcap-x64.exe   wiki
-          copy repo\wcap-arm64.exe wiki
+          set "VULKAN_SDK=%GITHUB_WORKSPACE%\vulkan-headers"
+          call build_timer.cmd
 
-          cd wiki
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git commit --all --amend --no-edit
-          git push --force-with-lease
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: wcap-x64
+          path: build/
